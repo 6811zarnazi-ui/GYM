@@ -1,7 +1,7 @@
 use chrono::{Local, NaiveDate};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, io::Write, path::PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Workout {
@@ -21,13 +21,67 @@ fn data_path() -> PathBuf {
     let _ = fs::create_dir_all(&dir);
     dir.join("workouts.json")
 }
-fn load_workouts() -> Vec<Workout> {
-    fs::read_to_string(data_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+// The Vec in GymTracker is the live in-memory cache. JSON is the durable local store.
+fn load_workouts() -> (Vec<Workout>, Option<String>) {
+    let path = data_path();
+    let backup = path.with_extension("json.bak");
+
+    match fs::read_to_string(&path) {
+        Ok(contents) => match serde_json::from_str::<Vec<Workout>>(&contents) {
+            Ok(workouts) => (workouts, None),
+            Err(primary_error) => match fs::read_to_string(&backup)
+                .ok().and_then(|s| serde_json::from_str::<Vec<Workout>>(&s).ok()) {
+                Some(workouts) => (workouts, Some(format!(
+                    "Data utama rusak; data dipulihkan dari cadangan. ({primary_error})"
+                ))),
+                None => (Vec::new(), Some(format!(
+                    "Data lokal tidak dapat dibaca dan cadangan tidak tersedia: {primary_error}"
+                ))),
+            },
+        },
+        Err(primary_error) if primary_error.kind() == std::io::ErrorKind::NotFound => {
+            match fs::read_to_string(&backup).ok()
+                .and_then(|s| serde_json::from_str::<Vec<Workout>>(&s).ok()) {
+                Some(workouts) => (workouts, Some("Data dipulihkan dari file cadangan.".into())),
+                None => (Vec::new(), None),
+            }
+        }
+        Err(primary_error) => match fs::read_to_string(&backup).ok()
+            .and_then(|s| serde_json::from_str::<Vec<Workout>>(&s).ok()) {
+            Some(workouts) => (workouts, Some(format!(
+                "Penyimpanan utama tidak dapat diakses; memakai cadangan. ({primary_error})"
+            ))),
+            None => (Vec::new(), Some(format!("Gagal membaca penyimpanan lokal: {primary_error}"))),
+        },
+    }
 }
+
 fn save_workouts(workouts: &[Workout]) -> Result<(), String> {
     let path = data_path();
+    let backup = path.with_extension("json.bak");
+    let temp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(workouts).map_err(|e| e.to_string())?;
-    fs::write(path, bytes).map_err(|e| e.to_string())
+
+    // Keep the previous valid file as a recovery point before replacing it.
+    if path.exists() {
+        fs::copy(&path, &backup).map_err(|e| format!("Gagal membuat cadangan: {e}"))?;
+    }
+
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        if path.exists() {
+            fs::remove_file(&path)?;
+        }
+        fs::rename(&temp, &path)?;
+        Ok(())
+    })();
+
+    if write_result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    write_result.map_err(|e| format!("Gagal menyimpan data lokal: {e}"))
 }
 struct GymTracker {
     workouts: Vec<Workout>,
@@ -39,15 +93,16 @@ struct GymTracker {
     weight: String,
     notes: String,
     error: Option<String>,
+    storage_notice: Option<String>,
 }
 impl Default for GymTracker {
     fn default() -> Self {
-        let workouts = load_workouts();
+        let (workouts, storage_notice) = load_workouts();
         let (sessions, total_volume) = Self::calculate_stats(&workouts);
         Self {
             workouts, sessions, total_volume,
             exercise: String::new(), sets: "3".into(), reps: "10".into(),
-            weight: "0".into(), notes: String::new(), error: None
+            weight: "0".into(), notes: String::new(), error: None, storage_notice
         }
     }
 }
@@ -89,6 +144,10 @@ impl eframe::App for GymTracker {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("GYM TRACKER");
             ui.label("Catat latihan. Pantau progres.");
+            ui.weak(format!("Penyimpanan lokal: {}", data_path().display()));
+            if let Some(notice) = &self.storage_notice {
+                ui.colored_label(egui::Color32::YELLOW, notice);
+            }
             ui.add_space(12.0);
             ui.columns(3, |cols| {
                 cols[0].group(|ui| { ui.label("SESI"); ui.heading(self.sessions.to_string()); });
@@ -106,6 +165,9 @@ impl eframe::App for GymTracker {
             });
             if ui.button("Simpan latihan").clicked() { self.add_workout(); }
             if let Some(error) = &self.error { ui.colored_label(egui::Color32::LIGHT_RED, error); }
+            else if self.storage_notice.is_none() {
+                ui.colored_label(egui::Color32::LIGHT_GREEN, "Data tersimpan di perangkat ini.");
+            }
             ui.add_space(18.0); ui.separator(); ui.heading("Riwayat latihan");
             if self.workouts.is_empty() { ui.label("Belum ada latihan. Tambahkan sesi pertamamu di atas."); }
             else {
