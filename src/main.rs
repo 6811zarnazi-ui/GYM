@@ -30,16 +30,42 @@ fn save_workouts(workouts: &[Workout]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| e.to_string())
 }
 struct GymTracker {
-    workouts: Vec<Workout>, exercise: String, sets: String, reps: String,
-    weight: String, notes: String, error: Option<String>,
+    workouts: Vec<Workout>,
+    sessions: usize,
+    total_volume: f64,
+    exercise: String,
+    sets: String,
+    reps: String,
+    weight: String,
+    notes: String,
+    error: Option<String>,
 }
 impl Default for GymTracker {
     fn default() -> Self {
-        Self { workouts: load_workouts(), exercise: String::new(), sets: "3".into(),
-            reps: "10".into(), weight: "0".into(), notes: String::new(), error: None }
+        let workouts = load_workouts();
+        let (sessions, total_volume) = Self::calculate_stats(&workouts);
+        Self {
+            workouts, sessions, total_volume,
+            exercise: String::new(), sets: "3".into(), reps: "10".into(),
+            weight: "0".into(), notes: String::new(), error: None
+        }
     }
 }
 impl GymTracker {
+    fn calculate_stats(workouts: &[Workout]) -> (usize, f64) {
+        let mut dates = std::collections::HashSet::with_capacity(workouts.len());
+        let mut volume = 0.0;
+        for workout in workouts {
+            dates.insert(workout.date);
+            volume += workout.volume();
+        }
+        (dates.len(), volume)
+    }
+
+    fn refresh_stats(&mut self) {
+        (self.sessions, self.total_volume) = Self::calculate_stats(&self.workouts);
+    }
+
     fn add_workout(&mut self) {
         let exercise = self.exercise.trim();
         let parsed = (self.sets.parse::<u32>(), self.reps.parse::<u32>(), self.weight.parse::<f64>());
@@ -51,6 +77,7 @@ impl GymTracker {
         }
         self.workouts.push(Workout { date: Local::now().date_naive(), exercise: exercise.into(),
             sets, reps, weight_kg, notes: self.notes.trim().into() });
+        self.refresh_stats();
         match save_workouts(&self.workouts) {
             Ok(()) => { self.exercise.clear(); self.notes.clear(); self.error = None; }
             Err(e) => self.error = Some(format!("Gagal menyimpan data: {e}")),
@@ -63,12 +90,10 @@ impl eframe::App for GymTracker {
             ui.heading("GYM TRACKER");
             ui.label("Catat latihan. Pantau progres.");
             ui.add_space(12.0);
-            let sessions = self.workouts.iter().map(|w| w.date).collect::<std::collections::BTreeSet<_>>().len();
-            let volume: f64 = self.workouts.iter().map(Workout::volume).sum();
             ui.columns(3, |cols| {
-                cols[0].group(|ui| { ui.label("SESI"); ui.heading(sessions.to_string()); });
+                cols[0].group(|ui| { ui.label("SESI"); ui.heading(self.sessions.to_string()); });
                 cols[1].group(|ui| { ui.label("LATIHAN"); ui.heading(self.workouts.len().to_string()); });
-                cols[2].group(|ui| { ui.label("TOTAL VOLUME"); ui.heading(format!("{volume:.0} kg")); });
+                cols[2].group(|ui| { ui.label("TOTAL VOLUME"); ui.heading(format!("{:.0} kg", self.total_volume)); });
             });
             ui.add_space(16.0);
             ui.heading("Tambah latihan");
@@ -102,6 +127,7 @@ impl eframe::App for GymTracker {
                 });
                 if let Some(index) = remove_index {
                     self.workouts.remove(index);
+                    self.refresh_stats();
                     self.error = save_workouts(&self.workouts).err();
                 }
             }
