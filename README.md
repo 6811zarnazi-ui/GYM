@@ -7,7 +7,8 @@ A compact native Windows desktop workout tracker built in Rust with egui/eframe.
 - Record exercise, sets, reps, weight (kg), and notes.
 - Dashboard with session count, entry count, and total training volume.
 - Workout history with delete support.
-- Local JSON storage in `%APPDATA%\GymTracker\workouts.json`.
+- In-memory workout cache for fast dashboard and history access.
+- Local JSON persistence in `%APPDATA%\GymTracker\workouts.json`.
 
 ## Lean build configuration
 
