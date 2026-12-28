@@ -17,14 +17,16 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
 
-      - name: Build release executable
-        run: cargo build --release
+      - name: Build Tauri desktop executable
+        run: cargo build --release --target x86_64-pc-windows-msvc
 
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
           name: gym-tracker-windows-x64
-          path: target/release/gym-tracker.exe
+          path: target/x86_64-pc-windows-msvc/release/gym-tracker.exe
           if-no-files-found: error
           retention-days: 30
