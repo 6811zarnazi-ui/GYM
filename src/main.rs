@@ -110,19 +110,34 @@ impl eframe::App for GymTracker {
             if self.workouts.is_empty() { ui.label("Belum ada latihan. Tambahkan sesi pertamamu di atas."); }
             else {
                 let mut remove_index = None;
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    for (index, workout) in self.workouts.iter().enumerate().rev() {
-                        ui.group(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.strong(&workout.exercise);
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("Hapus").clicked() { remove_index = Some(index); }
-                                    ui.label(workout.date.to_string());
+                // Virtualize the history list: only visible rows are laid out and painted.
+                // This keeps scrolling responsive even when the workout log grows large.
+                let row_count = self.workouts.len();
+                egui::ScrollArea::vertical().max_height(360.0).show_rows(ui, 48.0, row_count, |ui, rows| {
+                    for row in rows {
+                        let index = row_count - 1 - row;
+                        let workout = &self.workouts[index];
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.strong(&workout.exercise);
+                                    ui.weak(workout.date.to_string());
                                 });
+                                ui.small(format!(
+                                    "{} × {} × {:.1} kg  |  volume {:.1} kg",
+                                    workout.sets, workout.reps, workout.weight_kg, workout.volume()
+                                ));
                             });
-                            ui.label(format!("{} set × {} rep × {:.1} kg • Volume {:.1} kg", workout.sets, workout.reps, workout.weight_kg, workout.volume()));
-                            if !workout.notes.is_empty() { ui.weak(&workout.notes); }
+                            if !workout.notes.is_empty() {
+                                ui.label("ⓘ").on_hover_text(&workout.notes);
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Hapus").clicked() {
+                                    remove_index = Some(index);
+                                }
+                            });
                         });
+                        ui.add_space(4.0);
                     }
                 });
                 if let Some(index) = remove_index {
