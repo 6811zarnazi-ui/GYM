@@ -26,10 +26,8 @@ fn load_workouts() -> Vec<Workout> {
 }
 fn save_workouts(workouts: &[Workout]) -> Result<(), String> {
     let path = data_path();
-    let temp = path.with_extension("json.tmp");
     let bytes = serde_json::to_vec_pretty(workouts).map_err(|e| e.to_string())?;
-    fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-    fs::rename(temp, path).map_err(|e| e.to_string())
+    fs::write(path, bytes).map_err(|e| e.to_string())
 }
 struct GymTracker {
     workouts: Vec<Workout>, exercise: String, sets: String, reps: String,
