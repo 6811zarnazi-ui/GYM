@@ -1,9 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 use chrono::{Local, NaiveDate};
+use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
-use tauri::{AppHandle, Manager};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Workout {
@@ -14,95 +12,107 @@ struct Workout {
     weight_kg: f64,
     notes: String,
 }
-
 impl Workout {
-    fn volume(&self) -> f64 {
-        self.sets as f64 * self.reps as f64 * self.weight_kg
-    }
+    fn volume(&self) -> f64 { self.sets as f64 * self.reps as f64 * self.weight_kg }
 }
-
-fn data_file(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("gym_data.json"))
+fn data_path() -> PathBuf {
+    let root = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let dir = root.join("GymTracker");
+    let _ = fs::create_dir_all(&dir);
+    dir.join("workouts.json")
 }
-
-fn read_workouts(app: &AppHandle) -> Result<Vec<Workout>, String> {
-    let path = data_file(app)?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let contents = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&contents).map_err(|e| e.to_string())
+fn load_workouts() -> Vec<Workout> {
+    fs::read_to_string(data_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
-
-fn write_workouts(app: &AppHandle, workouts: &[Workout]) -> Result<(), String> {
-    let path = data_file(app)?;
+fn save_workouts(workouts: &[Workout]) -> Result<(), String> {
+    let path = data_path();
     let temp = path.with_extension("json.tmp");
-    let json = serde_json::to_vec_pretty(workouts).map_err(|e| e.to_string())?;
-    fs::write(&temp, json).map_err(|e| e.to_string())?;
-    fs::rename(&temp, &path).map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec_pretty(workouts).map_err(|e| e.to_string())?;
+    fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+    fs::rename(temp, path).map_err(|e| e.to_string())
 }
-
-#[derive(Serialize)]
-struct Dashboard {
-    workouts: Vec<Workout>,
-    total_entries: usize,
-    total_sessions: usize,
-    total_volume: f64,
+struct GymTracker {
+    workouts: Vec<Workout>, exercise: String, sets: String, reps: String,
+    weight: String, notes: String, error: Option<String>,
 }
-
-#[tauri::command]
-fn get_dashboard(app: AppHandle) -> Result<Dashboard, String> {
-    let mut workouts = read_workouts(&app)?;
-    workouts.sort_by(|a, b| b.date.cmp(&a.date));
-    let total_entries = workouts.len();
-    let total_sessions = workouts.iter().map(|w| w.date).collect::<std::collections::BTreeSet<_>>().len();
-    let total_volume = workouts.iter().map(Workout::volume).sum();
-    Ok(Dashboard { workouts, total_entries, total_sessions, total_volume })
-}
-
-#[tauri::command]
-fn add_workout(
-    app: AppHandle,
-    exercise: String,
-    sets: u32,
-    reps: u32,
-    weight_kg: f64,
-    notes: String,
-) -> Result<Dashboard, String> {
-    let exercise = exercise.trim();
-    if exercise.is_empty() || sets == 0 || reps == 0 || !weight_kg.is_finite() || weight_kg < 0.0 {
-        return Err("Isi nama latihan dan angka yang valid.".into());
+impl Default for GymTracker {
+    fn default() -> Self {
+        Self { workouts: load_workouts(), exercise: String::new(), sets: "3".into(),
+            reps: "10".into(), weight: "0".into(), notes: String::new(), error: None }
     }
-    let mut workouts = read_workouts(&app)?;
-    workouts.push(Workout {
-        date: Local::now().date_naive(),
-        exercise: exercise.to_string(),
-        sets,
-        reps,
-        weight_kg,
-        notes: notes.trim().to_string(),
-    });
-    write_workouts(&app, &workouts)?;
-    get_dashboard(app)
 }
-
-#[tauri::command]
-fn delete_workout(app: AppHandle, index: usize) -> Result<Dashboard, String> {
-    let mut workouts = read_workouts(&app)?;
-    workouts.sort_by(|a, b| b.date.cmp(&a.date));
-    if index >= workouts.len() {
-        return Err("Data latihan tidak ditemukan.".into());
+impl GymTracker {
+    fn add_workout(&mut self) {
+        let exercise = self.exercise.trim();
+        let parsed = (self.sets.parse::<u32>(), self.reps.parse::<u32>(), self.weight.parse::<f64>());
+        let (Ok(sets), Ok(reps), Ok(weight_kg)) = parsed else {
+            self.error = Some("Set, repetisi, dan beban harus berupa angka valid.".into()); return;
+        };
+        if exercise.is_empty() || sets == 0 || reps == 0 || !weight_kg.is_finite() || weight_kg < 0.0 {
+            self.error = Some("Isi nama latihan dan angka yang valid.".into()); return;
+        }
+        self.workouts.push(Workout { date: Local::now().date_naive(), exercise: exercise.into(),
+            sets, reps, weight_kg, notes: self.notes.trim().into() });
+        match save_workouts(&self.workouts) {
+            Ok(()) => { self.exercise.clear(); self.notes.clear(); self.error = None; }
+            Err(e) => self.error = Some(format!("Gagal menyimpan data: {e}")),
+        }
     }
-    workouts.remove(index);
-    write_workouts(&app, &workouts)?;
-    get_dashboard(app)
 }
-
-fn main() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_dashboard, add_workout, delete_workout])
-        .run(tauri::generate_context!())
-        .expect("Gagal menjalankan Gym Tracker");
+impl eframe::App for GymTracker {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("GYM TRACKER");
+            ui.label("Catat latihan. Pantau progres.");
+            ui.add_space(12.0);
+            let sessions = self.workouts.iter().map(|w| w.date).collect::<std::collections::BTreeSet<_>>().len();
+            let volume: f64 = self.workouts.iter().map(Workout::volume).sum();
+            ui.columns(3, |cols| {
+                cols[0].group(|ui| { ui.label("SESI"); ui.heading(sessions.to_string()); });
+                cols[1].group(|ui| { ui.label("LATIHAN"); ui.heading(self.workouts.len().to_string()); });
+                cols[2].group(|ui| { ui.label("TOTAL VOLUME"); ui.heading(format!("{volume:.0} kg")); });
+            });
+            ui.add_space(16.0);
+            ui.heading("Tambah latihan");
+            egui::Grid::new("workout_form").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+                ui.label("Nama latihan"); ui.add(egui::TextEdit::singleline(&mut self.exercise).hint_text("Contoh: Bench Press").desired_width(220.0)); ui.end_row();
+                ui.label("Set"); ui.add(egui::TextEdit::singleline(&mut self.sets).desired_width(80.0)); ui.end_row();
+                ui.label("Repetisi"); ui.add(egui::TextEdit::singleline(&mut self.reps).desired_width(80.0)); ui.end_row();
+                ui.label("Beban (kg)"); ui.add(egui::TextEdit::singleline(&mut self.weight).desired_width(80.0)); ui.end_row();
+                ui.label("Catatan"); ui.add(egui::TextEdit::singleline(&mut self.notes).hint_text("Opsional").desired_width(220.0)); ui.end_row();
+            });
+            if ui.button("Simpan latihan").clicked() { self.add_workout(); }
+            if let Some(error) = &self.error { ui.colored_label(egui::Color32::LIGHT_RED, error); }
+            ui.add_space(18.0); ui.separator(); ui.heading("Riwayat latihan");
+            if self.workouts.is_empty() { ui.label("Belum ada latihan. Tambahkan sesi pertamamu di atas."); }
+            else {
+                let mut remove_index = None;
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    for (index, workout) in self.workouts.iter().enumerate().rev() {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(&workout.exercise);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("Hapus").clicked() { remove_index = Some(index); }
+                                    ui.label(workout.date.to_string());
+                                });
+                            });
+                            ui.label(format!("{} set × {} rep × {:.1} kg • Volume {:.1} kg", workout.sets, workout.reps, workout.weight_kg, workout.volume()));
+                            if !workout.notes.is_empty() { ui.weak(&workout.notes); }
+                        });
+                    }
+                });
+                if let Some(index) = remove_index {
+                    self.workouts.remove(index);
+                    self.error = save_workouts(&self.workouts).err();
+                }
+            }
+        });
+    }
+}
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default()
+        .with_title("Gym Tracker").with_inner_size([560.0, 760.0]).with_min_inner_size([420.0, 560.0]),
+        ..Default::default() };
+    eframe::run_native("Gym Tracker", options, Box::new(|_cc| Ok(Box::<GymTracker>::default())))
 }
