@@ -1,24 +1,19 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use chrono::{Local, NaiveDate};
-use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::Path,
-};
+use slint::{ModelRc, VecModel};
+use std::{fs, path::PathBuf, rc::Rc};
 
-const DATA_FILE: &str = "gym_data.json";
+slint::include_modules!();
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Workout {
     date: NaiveDate,
     exercise: String,
     sets: u32,
     reps: u32,
     weight_kg: f64,
-    #[serde(default)]
-    notes: Option<String>,
+    notes: String,
 }
 
 impl Workout {
@@ -27,222 +22,103 @@ impl Workout {
     }
 }
 
-#[derive(Parser)]
-#[command(name = "gym-tracker", version, about = "Track your workouts from the terminal")]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
+fn data_file(app_dir: &PathBuf) -> PathBuf {
+    app_dir.join("gym_data.json")
 }
 
-#[derive(Subcommand)]
-enum Command {
-    /// Record a workout entry
-    Add {
-        /// Exercise name, e.g. Squat
-        #[arg(short, long)]
-        exercise: String,
-        /// Number of sets
-        #[arg(short, long)]
-        sets: u32,
-        /// Repetitions per set
-        #[arg(short, long)]
-        reps: u32,
-        /// Weight in kilograms
-        #[arg(short, long)]
-        weight: f64,
-        /// Optional notes
-        #[arg(short, long)]
-        notes: Option<String>,
-        /// Workout date in YYYY-MM-DD format (defaults to today)
-        #[arg(long)]
-        date: Option<String>,
-    },
-    /// Show workout history (newest first)
-    List {
-        /// Maximum number of entries to display
-        #[arg(short, long, default_value_t = 20)]
-        limit: usize,
-    },
-    /// Show training statistics
-    Summary,
+fn load_workouts(path: &PathBuf) -> Vec<Workout> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|data| serde_json::from_str(&data).ok())
+        .unwrap_or_default()
 }
 
-fn load_workouts() -> Result<Vec<Workout>> {
-    if !Path::new(DATA_FILE).exists() {
-        return Ok(Vec::new());
-    }
-
-    let content = fs::read_to_string(DATA_FILE)
-        .with_context(|| format!("Could not read {DATA_FILE}"))?;
-    serde_json::from_str(&content)
-        .with_context(|| format!("{DATA_FILE} contains invalid workout data"))
+fn save_workouts(path: &PathBuf, workouts: &[Workout]) -> Result<()> {
+    let json = serde_json::to_string_pretty(workouts)?;
+    fs::write(path, json).with_context(|| format!("Saving {}", path.display()))
 }
 
-fn save_workouts(workouts: &[Workout]) -> Result<()> {
-    let content = serde_json::to_string_pretty(workouts)?;
-    fs::write(DATA_FILE, content)
-        .with_context(|| format!("Could not write {DATA_FILE}"))
-}
-
-fn add_workout(
-    exercise: String,
-    sets: u32,
-    reps: u32,
-    weight_kg: f64,
-    notes: Option<String>,
-    date: Option<String>,
-) -> Result<()> {
-    let exercise = exercise.trim().to_string();
-    if exercise.is_empty() {
-        bail!("Exercise name cannot be empty");
-    }
-    if sets == 0 || reps == 0 {
-        bail!("Sets and reps must be greater than zero");
-    }
-    if !weight_kg.is_finite() || weight_kg < 0.0 {
-        bail!("Weight must be a valid non-negative number");
-    }
-
-    let date = match date {
-        Some(value) => NaiveDate::parse_from_str(&value, "%Y-%m-%d")
-            .context("Invalid date. Use YYYY-MM-DD, for example 2026-12-28")?,
-        None => Local::now().date_naive(),
-    };
-
-    let workout = Workout {
-        date,
-        exercise,
-        sets,
-        reps,
-        weight_kg,
-        notes,
-    };
-
-    let mut workouts = load_workouts()?;
-    workouts.push(workout);
-    save_workouts(&workouts)?;
-
-    let saved = workouts.last().expect("just pushed a workout");
-    println!("Workout saved!");
-    println!(
-        "{} | {} | {} sets × {} reps × {:.1} kg | volume: {:.1} kg",
-        saved.date,
-        saved.exercise,
-        saved.sets,
-        saved.reps,
-        saved.weight_kg,
-        saved.volume()
-    );
-    Ok(())
-}
-
-fn list_workouts(limit: usize) -> Result<()> {
-    let mut workouts = load_workouts()?;
-    workouts.sort_by(|a, b| b.date.cmp(&a.date));
-
-    if workouts.is_empty() {
-        println!("No workouts yet. Add one with: gym-tracker add --help");
-        return Ok(());
-    }
-
-    println!("{:<12} {:<22} {:>5} {:>5} {:>10} {:>12}", "DATE", "EXERCISE", "SETS", "REPS", "KG", "VOLUME");
-    println!("{}", "-".repeat(72));
-
-    for workout in workouts.iter().take(limit) {
-        println!(
-            "{:<12} {:<22} {:>5} {:>5} {:>10.1} {:>10.1} kg",
-            workout.date,
-            truncate(&workout.exercise, 22),
-            workout.sets,
-            workout.reps,
-            workout.weight_kg,
-            workout.volume()
-        );
-        if let Some(notes) = &workout.notes {
-            if !notes.trim().is_empty() {
-                println!("  Notes: {notes}");
-            }
-        }
-    }
-    println!("\nShowing {} of {} entries.", workouts.len().min(limit), workouts.len());
-    Ok(())
-}
-
-fn show_summary() -> Result<()> {
-    let workouts = load_workouts()?;
-    if workouts.is_empty() {
-        println!("No workout data yet. Start by recording your first workout!");
-        return Ok(());
-    }
-
-    let sessions: BTreeSet<NaiveDate> = workouts.iter().map(|w| w.date).collect();
+fn refresh_dashboard(ui: &MainWindow, workouts: &[Workout]) {
     let total_volume: f64 = workouts.iter().map(Workout::volume).sum();
-    let total_sets: u64 = workouts.iter().map(|w| w.sets as u64).sum();
-    let total_reps: u64 = workouts
-        .iter()
-        .map(|w| w.sets as u64 * w.reps as u64)
-        .sum();
+    let total_sessions = workouts.iter().map(|w| w.date).collect::<std::collections::BTreeSet<_>>().len();
+    ui.set_total_entries(workouts.len().to_string().into());
+    ui.set_total_volume(format!("{total_volume:.0} kg").into());
+    ui.set_total_sessions(total_sessions.to_string().into());
 
-    println!("GYM TRACKER SUMMARY");
-    println!("{}", "=".repeat(32));
-    println!("Workout entries : {}", workouts.len());
-    println!("Training days   : {}", sessions.len());
-    println!("Total sets      : {total_sets}");
-    println!("Total reps      : {total_reps}");
-    println!("Total volume    : {:.1} kg", total_volume);
-
-    if let (Some(first), Some(last)) = (sessions.first(), sessions.last()) {
-        println!("Date range      : {first} to {last}");
-    }
-
-    println!("\nExercise breakdown:");
-    let mut exercises: Vec<(String, u64, f64)> = Vec::new();
-    for workout in &workouts {
-        if let Some((_, sets, volume)) = exercises
-            .iter_mut()
-            .find(|(name, _, _)| name.eq_ignore_ascii_case(&workout.exercise))
-        {
-            *sets += workout.sets as u64;
-            *volume += workout.volume();
-        } else {
-            exercises.push((
-                workout.exercise.clone(),
-                workout.sets as u64,
-                workout.volume(),
-            ));
-        }
-    }
-    exercises.sort_by(|a, b| b.2.total_cmp(&a.2));
-
-    for (name, sets, volume) in exercises {
-        println!("  {name}: {sets} sets, {volume:.1} kg volume");
-    }
-    Ok(())
-}
-
-fn truncate(value: &str, max_chars: usize) -> String {
-    let mut chars = value.chars();
-    let shortened: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{}…", shortened.chars().take(max_chars.saturating_sub(1)).collect::<String>())
+    let mut sorted = workouts.to_vec();
+    sorted.sort_by(|a, b| b.date.cmp(&a.date));
+    let history = if sorted.is_empty() {
+        "Belum ada latihan. Tambahkan latihan pertamamu!".to_string()
     } else {
-        shortened
-    }
+        sorted.iter().take(12).map(|w| {
+            format!("{}  •  {}\n{} set × {} rep × {:.1} kg  |  {:.0} kg volume{}",
+                w.date, w.exercise, w.sets, w.reps, w.weight_kg, w.volume(),
+                if w.notes.is_empty() { String::new() } else { format!("\nCatatan: {}", w.notes) })
+        }).collect::<Vec<_>>().join("\n\n")
+    };
+    ui.set_history_text(history.into());
 }
 
-fn main() -> Result<()> {
-    let cli = Cli::parse();
+fn start_app(app_dir: PathBuf) -> Result<()> {
+    let ui = MainWindow::new()?;
+    let file = data_file(&app_dir);
+    let workouts = Rc::new(std::cell::RefCell::new(load_workouts(&file)));
+    refresh_dashboard(&ui, &workouts.borrow());
 
-    match cli.command {
-        Command::Add {
+    let weak = ui.as_weak();
+    let workouts_for_callback = workouts.clone();
+    let file_for_callback = file.clone();
+    ui.on_add_workout(move |exercise, sets, reps, weight, notes| {
+        let exercise = exercise.trim().to_string();
+        let parsed = (sets.trim().parse::<u32>(), reps.trim().parse::<u32>(), weight.trim().parse::<f64>());
+        let (Ok(sets), Ok(reps), Ok(weight)) = parsed else {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_status_text("Set, repetisi, dan beban harus berupa angka.".into());
+            }
+            return;
+        };
+        if exercise.is_empty() || sets == 0 || reps == 0 || !weight.is_finite() || weight < 0.0 {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_status_text("Isi nama latihan dan angka yang valid (set/repetisi > 0, beban ≥ 0).".into());
+            }
+            return;
+        }
+
+        let workout = Workout {
+            date: Local::now().date_naive(),
             exercise,
             sets,
             reps,
-            weight,
-            notes,
-            date,
-        } => add_workout(exercise, sets, reps, weight, notes, date),
-        Command::List { limit } => list_workouts(limit),
-        Command::Summary => show_summary(),
+            weight_kg: weight,
+            notes: notes.trim().to_string(),
+        };
+        workouts_for_callback.borrow_mut().push(workout);
+        let save_result = save_workouts(&file_for_callback, &workouts_for_callback.borrow());
+        if let Some(ui) = weak.upgrade() {
+            match save_result {
+                Ok(()) => {
+                    refresh_dashboard(&ui, &workouts_for_callback.borrow());
+                    ui.set_status_text("Latihan berhasil disimpan!".into());
+                    ui.set_exercise_input("".into());
+                    ui.set_sets_input("".into());
+                    ui.set_reps_input("".into());
+                    ui.set_weight_input("".into());
+                    ui.set_notes_input("".into());
+                }
+                Err(error) => ui.set_status_text(format!("Gagal menyimpan: {error}").into()),
+            }
+        }
+    });
+
+    ui.run()?;
+    Ok(())
+}
+
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    let app_dir = app.internal_data_path().unwrap_or_else(|| PathBuf::from("."));
+    slint::android::init(app).expect("Failed to initialize Slint Android backend");
+    if let Err(error) = start_app(app_dir) {
+        eprintln!("Gym Tracker failed: {error:#}");
     }
 }
