@@ -1,41 +1,49 @@
-# Gym Tracker (Android + Rust)
+# Gym Tracker
 
-Gym Tracker is an Android workout logging app written in Rust with a Slint mobile UI.
+A minimalist Windows desktop workout tracker. The application logic and local data storage are written in Rust; Tauri 2 hosts the interface in the Windows WebView2 runtime.
 
 ## Features
 
-- Mobile dashboard with workout entry, session count, entry count, and total volume.
-- Log exercise name, sets, reps, weight (kg), and optional notes.
-- View recent workout history.
-- Store data locally in the app's private Android storage as JSON.
+- Record exercise, sets, reps, weight (kg), and notes.
+- Dashboard with session count, entry count, and total training volume.
+- Recent workout history with delete support.
+- Workout data stored locally as JSON in the app data directory.
 
-## Build an Android APK
+## Requirements
 
-Requirements: Rust stable, Android SDK, Android NDK, and Java.
+- Rust stable
+- Microsoft C++ Build Tools (MSVC)
+- WebView2 Runtime (included with supported Windows 10/11 installations)
+
+Java, Android SDK, and Android build tools are not used by this Windows target.
+
+## Run locally
 
 ```bash
-rustup target add aarch64-linux-android
-cargo install cargo-apk2
-cargo apk2 build --target aarch64-linux-android --lib --release
+cargo run
 ```
 
-The APK is generated under the target directory in `release/apk/`.
+## Build the Windows executable
 
-### GitHub Actions
+```bash
+cargo build --release --target x86_64-pc-windows-msvc
+```
 
-Push to `main` or run **Actions → Build Android APK → Run workflow**. When the workflow succeeds, download the `gym-tracker-android-apk` artifact from the workflow run.
+The executable is created at:
 
-## Data
+`target/x86_64-pc-windows-msvc/release/gym-tracker.exe`
 
-Workout history is saved locally in the app's private storage. It is not uploaded to a server.
+## GitHub Actions
 
-## Tech
+Push to `main` or manually run **Actions → Build Windows EXE → Run workflow**. Download the `gym-tracker-windows-x64` artifact after the workflow succeeds.
+
+## Technology
 
 - Rust
-- Slint UI
+- Tauri 2
+- HTML, CSS, and JavaScript frontend
 - Serde / JSON
 - Chrono
-- Android NativeActivity
 
 ## License
 
