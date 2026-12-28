@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1220">
+  <title>Gym Tracker</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div class="eyebrow">GYM TRACKER</div>
+      <h1>Train with<br><span>purpose.</span></h1>
+      <p class="muted">Semua progres dimulai dari satu repetisi.</p>
+    </header>
+
+    <section class="stats" aria-label="Ringkasan latihan">
+      <article class="stat"><span>SESI</span><strong id="sessions">0</strong></article>
+      <article class="stat"><span>ENTRI</span><strong id="entries">0</strong></article>
+      <article class="stat"><span>VOLUME</span><strong id="volume">0 kg</strong></article>
+    </section>
+
+    <section class="panel">
+      <div class="section-head"><h2>Catat latihan</h2><span class="dot"></span></div>
+      <form id="workout-form">
+        <label>Nama latihan<input id="exercise" placeholder="Contoh: Bench Press" required maxlength="80"></label>
+        <div class="two">
+          <label>Set<input id="sets" type="number" min="1" max="100" placeholder="4" required></label>
+          <label>Repetisi<input id="reps" type="number" min="1" max="500" placeholder="10" required></label>
+        </div>
+        <label>Beban (kg)<input id="weight" type="number" min="0" max="2000" step="0.5" placeholder="40" required></label>
+        <label>Catatan <small>opsional</small><input id="notes" maxlength="240" placeholder="Contoh: last set hampir gagal"></label>
+        <button type="submit" id="save">Simpan latihan <span>↗</span></button>
+        <p id="status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="history">
+      <div class="section-head"><h2>Riwayat latihan</h2><span class="muted" id="history-count">0 item</span></div>
+      <div id="history-list" class="history-list">
+        <div class="empty">Belum ada latihan.<br>Mulai dengan mencatat sesi pertamamu.</div>
+      </div>
+    </section>
+    <footer>DATA TERSIMPAN LOKAL DI PERANGKAT</footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
