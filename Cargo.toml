@@ -1,8 +1,8 @@
 [package]
 name = "gym-tracker"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
-description = "A native Windows gym tracker built with Rust and egui"
+description = "A compact native Windows gym tracker built with Rust and egui"
 license = "MIT"
 
 [dependencies]
@@ -11,9 +11,12 @@ eframe = { version = "0.31", default-features = false, features = ["default_font
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Favor a small release binary over maximum compile-time speed.
 [profile.release]
-opt-level = "s"
-lto = "thin"
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 strip = true
+debug = 0
+incremental = false
 panic = "abort"
