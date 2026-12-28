@@ -1,63 +1,41 @@
-# Gym Tracker
+# Gym Tracker (Android + Rust)
 
-A lightweight command-line workout tracker written in Rust. Log exercises, review your training history, and track total training volume.
+Gym Tracker is an Android workout logging app written in Rust with a Slint mobile UI.
 
 ## Features
 
-- Log workouts with date, exercise, sets, reps, weight, and optional notes.
-- List recent workout entries.
-- Summarize training sessions and total volume.
-- Store data locally in `gym_data.json` (created automatically).
+- Mobile dashboard with workout entry, session count, entry count, and total volume.
+- Log exercise name, sets, reps, weight (kg), and optional notes.
+- View recent workout history.
+- Store data locally in the app's private Android storage as JSON.
 
-## Requirements
+## Build an Android APK
 
-- Rust 1.70 or newer
-- Cargo
-
-## Run
+Requirements: Rust stable, Android SDK, Android NDK, and Java.
 
 ```bash
-cargo run -- --help
+rustup target add aarch64-linux-android
+cargo install cargo-apk2
+cargo apk2 build --target aarch64-linux-android --lib --release
 ```
 
-## Examples
+The APK is generated under the target directory in `release/apk/`.
 
-Add a workout:
+### GitHub Actions
 
-```bash
-cargo run -- add --exercise Squat --sets 3 --reps 8 --weight 60
-```
-
-Add notes and specify a date:
-
-```bash
-cargo run -- add --exercise "Bench Press" --sets 4 --reps 10 --weight 40 --notes "Felt strong" --date 2026-12-28
-```
-
-List the latest entries:
-
-```bash
-cargo run -- list
-cargo run -- list --limit 5
-```
-
-Show your training summary:
-
-```bash
-cargo run -- summary
-```
-
-## Volume calculation
-
-Training volume is calculated as:
-
-`sets × reps × weight (kg)`
-
-For example, 3 sets × 8 reps × 60 kg = 1,440 kg.
+Push to `main` or run **Actions → Build Android APK → Run workflow**. When the workflow succeeds, download the `gym-tracker-android-apk` artifact from the workflow run.
 
 ## Data
 
-The app stores workout entries in `gym_data.json` in the current working directory. Back up this file to preserve your workout history.
+Workout history is saved locally in the app's private storage. It is not uploaded to a server.
+
+## Tech
+
+- Rust
+- Slint UI
+- Serde / JSON
+- Chrono
+- Android NativeActivity
 
 ## License
 
